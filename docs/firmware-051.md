@@ -73,6 +73,27 @@ Custom Control config (RAM `0x14a44`, the CubeSuite `FootCtrl` struct): +0 mode,
   `0x1e11e64`, `0x1e12296`) use other buffers (e.g. `0x1373c`); not yet identified.
 - Send: `0x1e1089c(msg, len)`.
 
+## Version 103 local display toggles
+
+The mode 6 handler uses the original stack frame and send routine. The replacement from
+`0x1e11616` through `0x1e11657` toggles the bit `0x8000 >> (4 * index)` in `0x13502` only for
+event 1 on switches 0 through 3. The update happens before the MIDI send so a reply can set the
+result immediately. The handler reads the same display word as both incoming MIDI paths.
+
+## USB and Bluetooth feedback since version 102
+
+The BLE parser at `0x1e0eda2` and the USB parser at `0x1e10028` both copy individual MIDI messages via
+`0x2117f74`. The patch redirects the calls at `0x1e0ee42` (BLE) and `0x1e101aa` (USB). At each call,
+`r0` is the destination, `r1` the source and `r2` the byte count. The hook restores all three before
+jumping to the original routine. The parser still handles timestamps, packet boundaries and routing.
+
+- For three bytes the first byte is the status. For two bytes the parser may have omitted a repeated status.
+- On BLE, `r7 + r12` points to the running status byte at `0x13768`. On USB, the omitted status is still
+  present one byte before the source pointer in the USB packet. For an uncompressed two-byte message
+  that byte is the USB packet header.
+- Only status `0xb0`, CC 20 through 23, values 0 through 127 and mode 6 can change the display.
+  Each update modifies one bit of `0x13502` and preserves the other segments.
+
 ## Pitfalls
 - Data words and rodata are reached through a base register plus offsets, so a missing absolute reference does
   not prove a constant or function is unused.

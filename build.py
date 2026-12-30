@@ -6,8 +6,8 @@ M-VAVE firmware FootCtrl_051.fwsc.
     python3 -I build.py FootCtrl_051.fwsc [variant] [-o outdir] [--version NNN] [--tools DIR]
 
 Variants:
-    feedback  (default) Manufacturer Control mode lights a top display segment per switch when the matching
-              CC (20-23, channel 1) comes back over USB MIDI. See README.md.
+    feedback  (default) Manufacturer Control toggles a segment per press. Incoming CC 20-23 on channel 1
+              over USB MIDI or Bluetooth LE MIDI set the corresponding segment. See README.md.
     stock     rebuild with no patches; the output must be byte-identical to the input (checks the pipeline)
     segtest   diagnostic: Custom Control mode starts with test segments (0x0880) instead of "00"
 
@@ -23,7 +23,7 @@ STOCK_URL = 'https://www.cuvave.com/download.html  (FootCtrl, Mobile Firmware, F
 KEY, POS, UBOOT, VBASE = 0x180f, 0x20000, 0x1000, 0x01e00000   # app-area cipher params, uboot header, vaddr base
 IDENT_ADDR, IDENT_SLOT = 0x1e16a12, 27                          # "FootCtrl_051" + NULs: name/version reply
 
-DEFAULT_VERSION = {'stock': 51, 'feedback': 101, 'segtest': 901}
+DEFAULT_VERSION = {'stock': 51, 'feedback': 103, 'segtest': 901}
 
 def a(v): return v - VBASE
 
@@ -35,17 +35,23 @@ VARIANTS = {
     ],
     # src/feedback.s + src/feedback.ld
     'feedback': [
-        (0x1e102e8, bytes.fromhex('bfea9efe'), bytes.fromhex('80ea949d'), '.hook'),
+        (0x1e0ee42, bytes.fromhex('98ea9748'), bytes.fromhex('80ea5617'), '.ble_hook'),
+        (0x1e101aa, bytes.fromhex('98eae33e'), bytes.fromhex('80eaa50d'), '.usb_hook'),
+        (0x1e11616,
+         bytes.fromhex('90f80900dee903104027dee902006830dee901000496014c01f80a0681f81502'
+                       '6930dee90110c034dee90200583f04876930dee90110c034dee902004020dee90300'),
+         bytes.fromhex('10f816004220015201f8100601ff01101c0000f90a08c3ff0235010001a260e0'
+                       '002c921a39602919b9605a3f08940482402712166930dee90110dee90200dee90320'), '.switch'),
         (0x1e11cc2, bytes.fromhex('50235135'), bytes.fromhex('48204920'), '.m6init'),
         (0x1e11cf2,
          bytes.fromhex('c0ffc0340100c1ffcfcf000050ed0314412052ee061152ee07118000'
                        '502e49344220ffeaf7f9c0ff2432010041208940483049304220ffeaedf9'),
-         bytes.fromhex('07e91460684169426a436e8490f8f861f92c01f9f50911a260e0000c'
-                       '901a3960011902f901800919b960f78ac0ea8690502e49344220ffeaedf9'), '.cave_r'),
-        (0x1e23e14, b'\xff' * 38,
-         bytes.fromhex('77040415c3ff02350100c0ff444a010008404616571d00f8040c40'
-                       '153704ffeaf960ffea5c6f'), '.cave_a'),
-        (0x1e16b18, bytes.fromhex('f21ce1010e1de101181de101'), bytes.fromhex('cc1ce101221de101861ce101'), '.tbl'),
+         bytes.fromhex('d8ee703c04811b5f600402f8030482f81106130793f80e60c3ff444a0100'
+                       '384080f8080c1840f82c00f9040823e1be3ac0ea77904004d8ea2431'), '.cave_r'),
+        (0x1e23e14, b'\xff' * 40,
+         bytes.fromhex('1a4112f90a0000a260e0001c811a3860101902f9'
+                       '01801819b860ffea7a6f502e49344220ffea6569'), '.cave_a'),
+        (0x1e16b18, bytes.fromhex('f21ce1010e1de101181de101'), bytes.fromhex('cc1ce101323ee201861ce101'), '.tbl'),
     ],
 }
 

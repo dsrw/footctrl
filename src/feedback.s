@@ -1,66 +1,92 @@
-// footctrl: M-VAVE Chocolate (FootCtrl 051) patch: USB MIDI-in -> display feedback in Manufacturer Control (firmware mode 6).
-// Mode 6 sends fixed CC 20..23 on channel 1, momentary. An incoming CC 20+i on channel 1 lights (value >= 64)
-// or clears switch i's top segment: 1 = upper-left of left digit (0x8000), 2 = upper-right of left (0x0800),
-// 3 = upper-left of right digit (0x0080), 4 = upper-right of right (0x0008). Display content = h[0x13502].
-//
-// Space: cave A = 40 B of 0xff after the data-init image; region R = 58 B freed by pointing the mode 9 and
-// mode 11 screen-init table entries at their byte-identical twins (mode 7 / mode 1) and moving mode 10's init.
+.equ current_mode, 0x14a44
+.equ display_buffer, 0x13502
 
-    .section .hook,"ax"           // 0x1e102e8, was: call usb_midi_parse (r0 = USB-MIDI packets, r1 = bytes)
-    call fb
+    .section .usb_hook,"ax"
+    call usb_feedback
 
-    .section .m6init,"ax"         // 0x1e11cc2, was: r0 = 'C'; r1 = 'U' -> mode 6 starts blank
+    .section .ble_hook,"ax"
+    call ble_feedback
+
+    .section .switch,"ax"
+    if (r0 == 0x80) goto expression
+    r2 = 0x0
+    if (r1 == 0) goto switch_cc
+    if (r1 == 0x3) goto switch_cc
+    if (r1 != 0x1) goto switch_done
+    if (r0 >= 0x4) goto press_value
+    r3 = display_buffer
+    r1 = r0 << 0x2
+    r2 = 0x8000
+    r2 >>= r1
+    r1 = h[r3+0x0] (u)
+    r1 ^= r2
+    h[r3+0x0] = r1
+press_value:
+    r2 = 0x7f
+switch_cc:
+    r0 += 0x14
+    goto send_cc
+expression:
+    r0 = 0x7
+    r2 = r1
+send_cc:
+    r1 = 0xb0
+    b[sp+1] = r1
+    b[sp+2] = r0
+    b[sp+3] = r2
+
+    .section .m6init,"ax"
     r0 = 0x20
     r1 = 0x20
 
-    .section .cave_a,"ax"
-    .globl fb
-fb:
-    [--sp] = {rets, r7-r4}
-    r5_r4 = r1_r0                 // keep the arguments for the tail call
-    r3 = 0x13502                  // display content (hi byte = left digit, lo byte = right digit)
-    r0 = 0x14a44
-    r0 = b[r0+0x0] (u)            // current mode
-    r6 = r4                       // packet pointer
-    r7 = r5 + r4                  // end
-    if (r0 == 0x6) goto L_go
-L_out:
-    r1_r0 = r5_r4
-    {rets, r7-r4} = [sp++]
-    goto usb_midi_parse
-L_go:
-    goto L_pkt
-
     .section .cave_r,"ax"
-L_pkt:
-    if (r6 >= r7) goto L_exit
-    r0 = b[r6+0x1] (u)            // status
-    r1 = b[r6+0x2] (u)            // CC
-    r2 = b[r6+0x3] (u)            // value
-    r6 += 0x4
-    if (r0 != 0xb0) goto L_pkt    // CC, channel 1
-    r1 += -0x14
-    if (r1 >= 0x4) goto L_pkt     // CC 20..23 only (unsigned)
-    r1 = r1 << 0x2
-    r0 = 0x8000
-    r0 >>= r1
-    r1 = h[r3+0x0] (u)
-    r1 |= r0
-    if (r2 >= 0x40) goto L_st
-    r1 ^= r0
-L_st:
-    h[r3+0x0] = r1
-    goto L_pkt
-L_exit:
-    goto L_out
-    .globl m10_init
-m10_init:                         // moved, unchanged: show "N4"
+ble_feedback:
+    r3 = b[r7+r12] (u)
+    goto check_message
+usb_feedback:
+    r3 = b[r1+-0x1] (u)
+check_message:
+    [--sp] = {r3-r0}
+    if (r2 == 0x2) goto check_status
+    if (r2 != 0x3) goto copy_message
+    r3 = b[r1++=0x1] (u)
+check_status:
+    if (r3 != 0xb0) goto copy_message
+    r3 = current_mode
+    r0 = b[r3+0x0] (u)
+    if (r0 != 0x6) goto copy_message
+    r0 = b[r1+0x0] (u)
+    r0 += -0x14
+    if (r0 >= 0x4) goto copy_message
+    r3 += (display_buffer - current_mode)
+    goto display
+copy_message:
+    {r3-r0} = [sp++]
+    goto midi_copy
+
+    .section .cave_a,"ax"
+display:
+    r2 = b[r1+0x1] (u)
+    if (r2 >= 0x80) goto skip_segment
+    r0 = r0 << 0x2
+    r1 = 0x8000
+    r1 >>= r0
+    r0 = h[r3+0x0] (u)
+    r0 |= r1
+    if (r2 >= 0x40) goto store_segment
+    r0 ^= r1
+store_segment:
+    h[r3+0x0] = r0
+skip_segment:
+    goto copy_message
+
+m10_init:
     r0 = 0x4e
     r1 = 0x34
     r2 = 0x0
     goto disp2
 
-    .section .tbl,"a"             // 0x1e16b18: screen-init entries for modes 9, 10, 11
-    .long 0x1e11ccc               // mode 9 -> mode 7's identical init
+    .section .tbl,"a"
+    .long 0x1e11ccc
     .long m10_init
-    .long 0x1e11c86               // mode 11 -> mode 1's identical init
+    .long 0x1e11c86
